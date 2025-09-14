@@ -1,0 +1,813 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Peaceful Porch Meditation</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.7.77/Tone.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #000;
+            font-family: 'Inter', sans-serif;
+        }
+        canvas {
+            display: block;
+        }
+        #ui-container {
+            position: fixed;
+            top: 10px;
+            left: 10px;
+            z-index: 100;
+            color: white;
+            background-color: rgba(0, 0, 0, 0.6);
+            padding: 0.75rem;
+            border-radius: 0.75rem;
+            width: calc(100% - 20px);
+            max-width: 350px;
+            border: 1px solid rgba(255, 255, 255, 0.2);
+        }
+        @media (min-width: 640px) {
+             #ui-container {
+                top: 20px;
+                left: 20px;
+                width: auto;
+             }
+        }
+        .toggle-switch {
+            position: relative;
+            display: inline-block;
+            width: 50px;
+            height: 28px;
+        }
+        .toggle-switch input {
+            opacity: 0;
+            width: 0;
+            height: 0;
+        }
+        .slider {
+            position: absolute;
+            cursor: pointer;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background-color: #374151;
+            transition: .4s;
+            border-radius: 28px;
+        }
+        .slider:before {
+            position: absolute;
+            content: "";
+            height: 20px;
+            width: 20px;
+            left: 4px;
+            bottom: 4px;
+            background-color: white;
+            transition: .4s;
+            border-radius: 50%;
+        }
+        input:checked + .slider {
+            background-color: #3b82f6;
+        }
+        input:checked + .slider:before {
+            transform: translateX(22px);
+        }
+        .joystick-container {
+            position: fixed;
+            bottom: 20px;
+            width: 100px;
+            height: 100px;
+            display: none; /* Hidden by default */
+        }
+        .joystick-container.left { left: 20px; }
+        .joystick-container.right { right: 20px; }
+        .joystick-base {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(255, 255, 255, 0.2);
+            border-radius: 50%;
+        }
+        .joystick-knob {
+            position: absolute;
+            width: 50px;
+            height: 50px;
+            top: 25px;
+            left: 25px;
+            background-color: rgba(255, 255, 255, 0.4);
+            border-radius: 50%;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="ui-container">
+        <h1 class="text-xl font-bold mb-2">Peaceful Porch</h1>
+        <p id="controls-text" class="text-sm text-gray-300 mb-4">WASD to move. Drag to look. Click objects to interact.</p>
+        <div class="flex items-center justify-between">
+            <label for="idle-toggle" class="font-medium">Idle Mode (Auto-Events)</label>
+            <label class="toggle-switch">
+                <input type="checkbox" id="idle-toggle">
+                <span class="slider"></span>
+            </label>
+        </div>
+        <p id="audio-prompt" class="text-xs text-amber-300 mt-4">Click anywhere on the scene to start audio.</p>
+    </div>
+
+    <div id="joystick-left" class="joystick-container left">
+        <div class="joystick-base"></div>
+        <div class="joystick-knob"></div>
+    </div>
+    <div id="joystick-right" class="joystick-container right">
+        <div class="joystick-base"></div>
+        <div class="joystick-knob"></div>
+    </div>
+
+    <script type="module">
+        // Basic Scene Setup
+        let scene, camera, renderer;
+        let isDragging = false;
+        let previousMousePosition = { x: 0, y: 0 };
+        const animatedObjects = [];
+        let rain, stars, fireflies = [];
+        let audioInitialized = false;
+
+        // Interaction
+        const raycaster = new THREE.Raycaster();
+        const mouse = new THREE.Vector2();
+        let mouseDownTime = 0;
+        
+        // Controls
+        const keyboardState = {};
+        const touchState = {}; // For tap detection
+        const joystickState = {
+            left: { x: 0, y: 0, active: false, touchId: null, knob: null, base: null },
+            right: { x: 0, y: 0, active: false, touchId: null, knob: null, base: null }
+        };
+
+        // Audio Components (Tone.js)
+        let rainSound, cricketSound, frogSound, waterSound, swingCreakSound, woodpeckerSound;
+        
+        let idleMode = false;
+        let lastIdleEventTime = 0;
+
+        function init() {
+            // Scene
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x050515);
+            scene.fog = new THREE.Fog(0x050515, 70, 180);
+
+            // Camera - Back to first-person perspective
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.set(0, 5, 15);
+
+            // Renderer
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.shadowMap.enabled = true;
+            document.body.appendChild(renderer.domElement);
+
+            // Lights
+            const ambientLight = new THREE.AmbientLight(0x404080, 0.6); // Moonlight
+            scene.add(ambientLight);
+
+            const directionalLight = new THREE.DirectionalLight(0xffffff, 0.3);
+            directionalLight.position.set(20, 50, 30);
+            directionalLight.castShadow = true;
+            scene.add(directionalLight);
+            
+            const porchLight = new THREE.PointLight(0xffaa33, 1, 30, 2);
+            porchLight.position.set(0, 5, 8);
+            porchLight.castShadow = true;
+            scene.add(porchLight);
+
+            // Create the environment
+            createEnvironment();
+            createEffects();
+            createCreatures();
+
+            // Event Listeners
+            setupControls();
+            
+            document.getElementById('idle-toggle').addEventListener('change', (e) => {
+                idleMode = e.target.checked;
+            });
+            
+            // Wait for Tone.js to load before adding the audio initialization listener
+            const checkTone = setInterval(() => {
+                if (typeof Tone !== 'undefined') {
+                    renderer.domElement.addEventListener('click', initAudio, { once: true });
+                    clearInterval(checkTone);
+                    console.log("Tone.js loaded. Audio listener attached.");
+                }
+            }, 100);
+
+            animate();
+        }
+
+        function setupControls() {
+            const isTouchDevice = 'ontouchstart' in window;
+            
+            if (isTouchDevice) {
+                document.getElementById('joystick-left').style.display = 'block';
+                document.getElementById('joystick-right').style.display = 'block';
+                document.getElementById('controls-text').innerText = 'Use joysticks to move and look. Tap objects to interact.';
+                
+                joystickState.left.knob = document.querySelector('#joystick-left .joystick-knob');
+                joystickState.left.base = document.querySelector('#joystick-left .joystick-base');
+                joystickState.right.knob = document.querySelector('#joystick-right .joystick-knob');
+                joystickState.right.base = document.querySelector('#joystick-right .joystick-base');
+
+                window.addEventListener('touchstart', handleTouchStart);
+                window.addEventListener('touchmove', handleTouchMove, { passive: false });
+                window.addEventListener('touchend', handleTouchEnd);
+                window.addEventListener('touchcancel', handleTouchEnd);
+            } else {
+                window.addEventListener('resize', onWindowResize);
+                renderer.domElement.addEventListener('mousedown', onMouseDown);
+                renderer.domElement.addEventListener('mousemove', onMouseMove);
+                renderer.domElement.addEventListener('mouseup', onMouseUp);
+                window.addEventListener('keydown', (e) => keyboardState[e.code] = true);
+                window.addEventListener('keyup', (e) => keyboardState[e.code] = false);
+            }
+        }
+        
+        function handleTouchStart(e) {
+            for (const touch of e.changedTouches) {
+                if (touch.clientX < window.innerWidth / 2 && !joystickState.left.active) {
+                    startJoystick(joystickState.left, touch);
+                } else if (touch.clientX >= window.innerWidth / 2 && !joystickState.right.active) {
+                    startJoystick(joystickState.right, touch);
+                } else {
+                    // Track for potential tap
+                    touchState[touch.identifier] = {
+                        startX: touch.clientX,
+                        startY: touch.clientY,
+                        startTime: performance.now()
+                    };
+                }
+            }
+        }
+
+        function handleTouchMove(e) {
+            e.preventDefault();
+            for (const touch of e.changedTouches) {
+                if (joystickState.left.active && touch.identifier === joystickState.left.touchId) {
+                    moveJoystick(joystickState.left, touch);
+                }
+                if (joystickState.right.active && touch.identifier === joystickState.right.touchId) {
+                    moveJoystick(joystickState.right, touch);
+                }
+                 // If a tracked tap moves too much, invalidate it
+                if (touchState[touch.identifier]) {
+                    const dx = touch.clientX - touchState[touch.identifier].startX;
+                    const dy = touch.clientY - touchState[touch.identifier].startY;
+                    if (Math.sqrt(dx * dx + dy * dy) > 15) { // 15px tolerance
+                        delete touchState[touch.identifier];
+                    }
+                }
+            }
+        }
+
+        function handleTouchEnd(e) {
+            for (const touch of e.changedTouches) {
+                if (joystickState.left.active && touch.identifier === joystickState.left.touchId) {
+                    endJoystick(joystickState.left);
+                }
+                if (joystickState.right.active && touch.identifier === joystickState.right.touchId) {
+                    endJoystick(joystickState.right);
+                }
+
+                // Check if this was a valid tap
+                if (touchState[touch.identifier]) {
+                    const duration = performance.now() - touchState[touch.identifier].startTime;
+                    if (duration < 300) { // 300ms tap duration threshold
+                        handleSceneClick(touch); // Pass the touch event to the handler
+                    }
+                    delete touchState[touch.identifier];
+                }
+            }
+        }
+
+        function startJoystick(stick, touch) {
+            stick.active = true;
+            stick.touchId = touch.identifier;
+        }
+
+        function moveJoystick(stick, touch) {
+            const baseRect = stick.base.getBoundingClientRect();
+            const centerX = baseRect.left + baseRect.width / 2;
+            const centerY = baseRect.top + baseRect.height / 2;
+
+            let deltaX = touch.clientX - centerX;
+            let deltaY = touch.clientY - centerY;
+            
+            const distance = Math.sqrt(deltaX * deltaX + deltaY * deltaY);
+            const maxDistance = baseRect.width / 2;
+
+            if (distance > maxDistance) {
+                deltaX = (deltaX / distance) * maxDistance;
+                deltaY = (deltaY / distance) * maxDistance;
+            }
+
+            stick.knob.style.transform = `translate(${deltaX}px, ${deltaY}px)`;
+            stick.x = deltaX / maxDistance;
+            stick.y = deltaY / maxDistance;
+        }
+
+        function endJoystick(stick) {
+            stick.active = false;
+            stick.touchId = null;
+            stick.x = 0;
+            stick.y = 0;
+            stick.knob.style.transform = `translate(0px, 0px)`;
+        }
+
+        function initAudio() {
+            if (audioInitialized) return;
+            if (typeof Tone === 'undefined') {
+                console.error("Tone.js has not loaded yet. Cannot initialize audio.");
+                return;
+            }
+            Tone.start();
+
+            // Rain sound
+            rainSound = new Tone.Noise("pink").toDestination();
+            const rainFilter = new Tone.AutoFilter({
+                frequency: "8n",
+                baseFrequency: 400,
+                octaves: 4
+            }).connect(rainSound.output);
+            rainSound.connect(rainFilter).start();
+            rainSound.volume.value = -20;
+
+            // Water fountain sound
+            waterSound = new Tone.Noise("white").toDestination();
+            const waterFilter = new Tone.Filter(1000, "lowpass").connect(waterSound.output);
+            waterSound.connect(waterFilter).start();
+            waterSound.volume.value = -30;
+            
+            // Crickets
+            const cricketEnv = new Tone.AmplitudeEnvelope({
+                attack: 0.01, decay: 0.1, sustain: 0.1, release: 0.1
+            }).toDestination();
+            const cricketOsc = new Tone.Oscillator(4000, "sine").connect(cricketEnv);
+            cricketOsc.start();
+            
+            Tone.Transport.scheduleRepeat(time => {
+                if(Math.random() > 0.4) {
+                    cricketEnv.triggerAttackRelease("0.1s", time);
+                }
+            }, "0.5s");
+
+            // Frogs
+            const frogEnv = new Tone.AmplitudeEnvelope({
+                attack: 0.05, decay: 0.2, sustain: 0, release: 0.1
+            }).toDestination();
+            const frogOsc = new Tone.Oscillator(500, "sawtooth").connect(frogEnv);
+            frogOsc.volume.value = -10;
+            frogOsc.start();
+
+            Tone.Transport.scheduleRepeat(time => {
+                 if(Math.random() > 0.8) {
+                    frogOsc.frequency.setValueAtTime(500 + Math.random() * 100, time);
+                    frogEnv.triggerAttackRelease("0.2s", time);
+                }
+            }, "1.5s");
+
+            // Woodpecker
+            const woodpeckerEnv = new Tone.AmplitudeEnvelope({
+                attack: 0.001, decay: 0.1, sustain: 0, release: 0.01
+            }).toDestination();
+            woodpeckerEnv.volume.value = -5;
+            const woodpeckerNoise = new Tone.Noise("white").connect(woodpeckerEnv);
+            woodpeckerNoise.start();
+
+            Tone.Transport.scheduleRepeat(time => {
+                if(Math.random() > 0.9) {
+                     let delay = 0;
+                    for (let i=0; i < Math.floor(Math.random() * 4) + 2; i++) {
+                        woodpeckerEnv.triggerAttack(time + delay);
+                        delay += 0.1 + Math.random() * 0.1;
+                    }
+                }
+            }, "3s");
+
+            // Swing Creak sound
+            const creakEnv = new Tone.AmplitudeEnvelope({ attack: 0.05, decay: 0.2, sustain: 0.1, release: 0.1 }).toDestination();
+            const creakOsc = new Tone.Oscillator(200, "sawtooth").connect(creakEnv);
+            creakOsc.volume.value = -15;
+            creakOsc.start();
+            swingCreakSound = creakEnv;
+
+
+            Tone.Transport.start();
+            audioInitialized = true;
+            document.getElementById('audio-prompt').style.display = 'none';
+        }
+
+
+        function createEnvironment() {
+            // Ground
+            const groundGeo = new THREE.PlaneGeometry(200, 200);
+            const groundMat = new THREE.MeshLambertMaterial({ color: 0x004d00 });
+            const ground = new THREE.Mesh(groundGeo, groundMat);
+            ground.rotation.x = -Math.PI / 2;
+            ground.receiveShadow = true;
+            scene.add(ground);
+
+            // Road
+            const roadGeo = new THREE.PlaneGeometry(20, 200);
+            const roadMat = new THREE.MeshLambertMaterial({color: 0x222222});
+            const road = new THREE.Mesh(roadGeo, roadMat);
+            road.rotation.x = -Math.PI / 2;
+            road.position.z = -30;
+            road.position.y = 0.01;
+            scene.add(road);
+
+
+            // House & Porch
+            const houseWall = new THREE.Mesh(new THREE.BoxGeometry(30, 15, 1), new THREE.MeshStandardMaterial({ color: 0xcccccc }));
+            houseWall.position.set(0, 7.5, 0);
+            houseWall.receiveShadow = true;
+            scene.add(houseWall);
+
+            const porchDeck = new THREE.Mesh(new THREE.BoxGeometry(30, 1, 10), new THREE.MeshStandardMaterial({ color: 0x8B4513 }));
+            porchDeck.position.set(0, 0.5, 5);
+            porchDeck.castShadow = true;
+            porchDeck.receiveShadow = true;
+            scene.add(porchDeck);
+            
+            const porchRoof = new THREE.Mesh(new THREE.BoxGeometry(32, 1, 12), new THREE.MeshStandardMaterial({ color: 0x8B4513 }));
+            porchRoof.position.set(0, 9, 5);
+            porchRoof.castShadow = true;
+            scene.add(porchRoof);
+            
+            // Porch posts
+            [-14, 14].forEach(x => {
+                const post = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 8), new THREE.MeshStandardMaterial({ color: 0xf0f0f0}));
+                post.position.set(x, 5, 9.5);
+                post.castShadow = true;
+                scene.add(post);
+            });
+
+
+            // Swing
+            const swingGroup = new THREE.Group();
+            const swingSeat = new THREE.Mesh(new THREE.BoxGeometry(5, 0.2, 2), new THREE.MeshStandardMaterial({ color: 0x966F33 }));
+            swingSeat.position.y = 1.5;
+            swingSeat.castShadow = true;
+            swingSeat.name = "swing_seat"; // Name for raycasting
+            swingGroup.add(swingSeat);
+            swingGroup.position.set(-8, 3, 5);
+            swingGroup.rotation.y = Math.PI / 8;
+            scene.add(swingGroup);
+            animatedObjects.push({ object: swingGroup, type: 'swing', speed: 0.005, angle: 0, boost: 0 });
+
+            // Rocking Chair
+            const rocker = new THREE.Mesh(new THREE.BoxGeometry(2, 2.5, 2.5), new THREE.MeshStandardMaterial({ color: 0x7a5230}));
+            rocker.position.set(8, 2, 6);
+            rocker.rotation.y = -Math.PI / 6;
+            rocker.castShadow = true;
+            rocker.name = "rocking_chair"; // Name for raycasting
+            scene.add(rocker);
+
+            // Cherry Blossom Tree
+            const treeTrunk = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.8, 8), new THREE.MeshStandardMaterial({ color: 0x5C4033 }));
+            treeTrunk.position.set(12, 4, 15);
+            treeTrunk.castShadow = true;
+            scene.add(treeTrunk);
+            
+            for(let i=0; i<100; i++) {
+                const blossomGeo = new THREE.SphereGeometry(Math.random() * 0.5 + 0.3, 8, 8);
+                const blossomMat = new THREE.MeshLambertMaterial({ color: 0xFFB7C5 });
+                const blossom = new THREE.Mesh(blossomGeo, blossomMat);
+                blossom.position.set(
+                    treeTrunk.position.x + (Math.random() - 0.5) * 8,
+                    treeTrunk.position.y + 4 + (Math.random() - 0.5) * 6,
+                    treeTrunk.position.z + (Math.random() - 0.5) * 8
+                );
+                blossom.castShadow = true;
+                scene.add(blossom);
+            }
+
+            // Bird feeder fountain
+            const feederBase = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.5, 3), new THREE.MeshStandardMaterial({color: 0xaaaaaa}));
+            feederBase.position.set(-12, 1.5, 12);
+            feederBase.castShadow = true;
+            scene.add(feederBase);
+            const feederBowl = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 0.5), new THREE.MeshStandardMaterial({color: 0xaaaaaa}));
+            feederBowl.position.set(-12, 3.25, 12);
+            feederBowl.castShadow = true;
+            scene.add(feederBowl);
+        }
+
+        function createEffects() {
+            // Rain
+            const rainCount = 10000;
+            const rainGeo = new THREE.BufferGeometry();
+            const rainVertices = [];
+            for (let i = 0; i < rainCount; i++) {
+                rainVertices.push(
+                    Math.random() * 200 - 100,
+                    Math.random() * 100,
+                    Math.random() * 200 - 100
+                );
+            }
+            rainGeo.setAttribute('position', new THREE.Float32BufferAttribute(rainVertices, 3));
+            const rainMat = new THREE.PointsMaterial({ color: 0xaaaaee, size: 0.2, transparent: true, opacity: 0.7 });
+            rain = new THREE.Points(rainGeo, rainMat);
+            scene.add(rain);
+
+            // Stars
+            const starCount = 5000;
+            const starGeo = new THREE.BufferGeometry();
+            const starVertices = [];
+             for (let i = 0; i < starCount; i++) {
+                const x = THREE.MathUtils.randFloatSpread(2000);
+                const y = THREE.MathUtils.randFloat(100, 1000);
+                const z = THREE.MathUtils.randFloatSpread(2000);
+                starVertices.push(x, y, z);
+            }
+            starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starVertices, 3));
+            const starMat = new THREE.PointsMaterial({ color: 0xffffff, size: 0.5 });
+            stars = new THREE.Points(starGeo, starMat);
+            scene.add(stars);
+
+            // Fireflies
+             for (let i = 0; i < 20; i++) {
+                const fireflyLight = new THREE.PointLight(0xffff00, 1, 5);
+                const fireflyGeo = new THREE.SphereGeometry(0.05, 8, 8);
+                const fireflyMat = new THREE.MeshBasicMaterial({ color: 0xffff00 });
+                const fireflyMesh = new THREE.Mesh(fireflyGeo, fireflyMat);
+                fireflyLight.add(fireflyMesh);
+
+                fireflyLight.position.set(
+                    (Math.random() - 0.5) * 40,
+                    Math.random() * 5 + 1,
+                    (Math.random() - 0.5) * 40
+                );
+                scene.add(fireflyLight);
+                fireflies.push(fireflyLight);
+                animatedObjects.push({
+                    object: fireflyLight,
+                    type: 'firefly',
+                    baseY: fireflyLight.position.y,
+                    xFactor: Math.random() * Math.PI,
+                    yFactor: Math.random() * Math.PI,
+                    zFactor: Math.random() * Math.PI,
+                    speed: Math.random() * 0.5 + 0.2
+                });
+            }
+        }
+
+        function createCreatures() {
+            // Stray cat
+            const catGeo = new THREE.BoxGeometry(1.5, 0.7, 0.7);
+            const catMat = new THREE.MeshStandardMaterial({color: 0x333333});
+            const cat = new THREE.Mesh(catGeo, catMat);
+            cat.castShadow = true;
+            scene.add(cat);
+            animatedObjects.push({
+                object: cat,
+                type: 'cat',
+                path: new THREE.CatmullRomCurve3([
+                    new THREE.Vector3(-15, 0.35, 10),
+                    new THREE.Vector3(0, 0.35, 15),
+                    new THREE.Vector3(15, 0.35, 10),
+                    new THREE.Vector3(10, 0.35, 20),
+                    new THREE.Vector3(-10, 0.35, 20),
+                ], true),
+                progress: Math.random(),
+                speed: 0.0005
+            });
+        }
+        
+        function idleModeLogic(time) {
+            if (!idleMode || time < lastIdleEventTime + 5000) return; // Wait 5 seconds between events
+
+            const eventRoll = Math.random();
+
+            if (eventRoll < 0.3) { // Car passing by
+                const carGeo = new THREE.BoxGeometry(4, 2, 2);
+                const carMat = new THREE.MeshStandardMaterial({color: 0x550000});
+                const car = new THREE.Mesh(carGeo, carMat);
+                car.castShadow = true;
+                const direction = Math.random() > 0.5 ? 1 : -1;
+                car.position.set(direction * 50, 1, -30);
+                scene.add(car);
+                animatedObjects.push({
+                    object: car,
+                    type: 'car',
+                    speed: direction * -0.5,
+                    lifespan: 200 // frames
+                });
+            } else if (eventRoll < 0.6) { // Squirrel
+                const squirrelGeo = new THREE.BoxGeometry(0.5, 0.3, 0.3);
+                const squirrelMat = new THREE.MeshStandardMaterial({color: 0x966F33});
+                const squirrel = new THREE.Mesh(squirrelGeo, squirrelMat);
+                squirrel.castShadow = true;
+                squirrel.position.set((Math.random()-0.5) * 30, 0.15, 20);
+                scene.add(squirrel);
+                 animatedObjects.push({
+                    object: squirrel,
+                    type: 'car', // Re-use car logic for simple linear movement
+                    speed: (Math.random() > 0.5 ? 1 : -1) * 0.1,
+                    lifespan: 400
+                });
+            } else if (eventRoll < 0.8) { // Bird
+                const birdGeo = new THREE.ConeGeometry(0.2, 0.5, 8);
+                const birdMat = new THREE.MeshStandardMaterial({color: 0x4682B4});
+                const bird = new THREE.Mesh(birdGeo, birdMat);
+                bird.castShadow = true;
+                const startPos = new THREE.Vector3((Math.random() - 0.5) * 80, 10, 50);
+                const endPos = new THREE.Vector3(-12, 3.5, 12); // Bird feeder
+                bird.position.copy(startPos);
+                scene.add(bird);
+                animatedObjects.push({
+                    object: bird, type: 'bird', start: startPos, end: endPos, progress: 0, speed: 0.005, lifespan: 1000
+                });
+            }
+            lastIdleEventTime = time;
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function onMouseDown(event) {
+            isDragging = true; 
+            mouseDownTime = performance.now();
+            previousMousePosition.x = event.clientX;
+            previousMousePosition.y = event.clientY;
+        }
+
+        function onMouseMove(event) {
+            if (!isDragging) return;
+            const deltaX = event.clientX - previousMousePosition.x;
+            const deltaY = event.clientY - previousMousePosition.y;
+            
+            const euler = new THREE.Euler(0, 0, 0, 'YXZ');
+            euler.setFromQuaternion(camera.quaternion);
+            euler.y -= deltaX * 0.004;
+            euler.x -= deltaY * 0.004;
+            const pi_2 = Math.PI / 2;
+            euler.x = Math.max(-pi_2, Math.min(pi_2, euler.x));
+            camera.quaternion.setFromEuler(euler);
+
+            previousMousePosition.x = event.clientX;
+            previousMousePosition.y = event.clientY;
+        }
+
+        function onMouseUp(event) {
+             const timeSinceDown = performance.now() - mouseDownTime;
+             const deltaX = event.clientX - previousMousePosition.x;
+             const deltaY = event.clientY - previousMousePosition.y;
+             if (timeSinceDown < 200 && Math.sqrt(deltaX*deltaX + deltaY*deltaY) < 10) {
+                  handleSceneClick(event);
+             }
+             isDragging = false;
+        }
+
+        function handleSceneClick(event) {
+            if (!audioInitialized) return;
+
+            mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+            mouse.y = - (event.clientY / window.innerHeight) * 2 + 1;
+
+            raycaster.setFromCamera(mouse, camera);
+
+            const intersects = raycaster.intersectObjects(scene.children, true);
+
+            if (intersects.length > 0) {
+                const clickedObject = intersects[0].object;
+
+                if (clickedObject.name === "swing_seat") {
+                    const swingItem = animatedObjects.find(item => item.type === 'swing');
+                    if (swingItem) {
+                        swingItem.boost = 100; // Boost for 100 frames
+                        if(audioInitialized) swingCreakSound.triggerAttackRelease("0.3s");
+                    }
+                } else if (clickedObject.name === "rocking_chair") {
+                     const isAlreadyRocking = animatedObjects.some(item => item.type === 'rocker' && item.object === clickedObject);
+                     if (!isAlreadyRocking) {
+                        animatedObjects.push({
+                            object: clickedObject, type: 'rocker', angle: 0, speed: 0.05, lifespan: 300
+                        });
+                     }
+                }
+            }
+        }
+        
+        function updateCameraFromControls() {
+            const moveSpeed = 0.2;
+            const lookSpeed = 0.03;
+
+            // Keyboard controls
+            if (keyboardState['KeyW']) camera.translateZ(-moveSpeed);
+            if (keyboardState['KeyS']) camera.translateZ(moveSpeed);
+            if (keyboardState['KeyA']) camera.translateX(-moveSpeed);
+            if (keyboardState['KeyD']) camera.translateX(moveSpeed);
+
+            // Joystick controls
+            if (joystickState.left.active) {
+                camera.translateZ(-joystickState.left.y * moveSpeed);
+                camera.translateX(joystickState.left.x * moveSpeed);
+            }
+            if (joystickState.right.active) {
+                const euler = new THREE.Euler(0, 0, 0, 'YXZ');
+                euler.setFromQuaternion(camera.quaternion);
+                euler.y -= joystickState.right.x * lookSpeed;
+                euler.x -= joystickState.right.y * lookSpeed;
+                const pi_2 = Math.PI / 2;
+                euler.x = Math.max(-pi_2, Math.min(pi_2, euler.x));
+                camera.quaternion.setFromEuler(euler);
+            }
+        }
+
+        function animate(time) {
+            requestAnimationFrame(animate);
+            updateCameraFromControls();
+
+            // Animate rain
+            const positions = rain.geometry.attributes.position.array;
+            for (let i = 1; i < positions.length; i += 3) {
+                positions[i] -= 0.5;
+                if (positions[i] < -20) {
+                    positions[i] = 100;
+                }
+            }
+            rain.geometry.attributes.position.needsUpdate = true;
+            
+            // Animate objects
+            animatedObjects.forEach((item, index) => {
+                const { object, type } = item;
+                if (type === 'firefly') {
+                    object.position.x += Math.sin(time * 0.1 + item.xFactor) * 0.01 * item.speed;
+                    object.position.y = item.baseY + Math.sin(time * 0.2 + item.yFactor) * 0.5;
+                    object.position.z += Math.cos(time * 0.1 + item.zFactor) * 0.01 * item.speed;
+                    object.children[0].material.opacity = Math.sin(time * 0.5 + item.xFactor) * 0.5 + 0.5;
+                } else if (type === 'swing') {
+                    let currentSpeed = item.speed;
+                    if(item.boost > 0) {
+                        currentSpeed *= 5;
+                        item.boost--;
+                    }
+                    item.angle += currentSpeed;
+                    object.rotation.z = Math.sin(item.angle) * (0.2 + (item.boost > 0 ? 0.3 : 0));
+                } else if (type === 'rocker') {
+                    item.angle += item.speed;
+                    object.rotation.x = Math.sin(item.angle) * 0.15;
+                    item.lifespan--;
+                    if(item.lifespan <= 0) {
+                         animatedObjects.splice(index, 1);
+                    }
+                } else if (type === 'cat') {
+                    item.progress = (item.progress + item.speed) % 1;
+                    item.object.position.copy(item.path.getPointAt(item.progress));
+                    const tangent = item.path.getTangentAt(item.progress).normalize();
+                    const up = new THREE.Vector3(0, 1, 0);
+                    const axis = new THREE.Vector3().crossVectors(up, tangent).normalize();
+                    const radians = Math.acos(up.dot(tangent));
+                    item.object.quaternion.setFromAxisAngle(axis, Math.PI / 2);
+                    item.object.lookAt(item.path.getPointAt((item.progress + 0.01) % 1));
+                } else if (type === 'car') {
+                    item.object.position.x += item.speed;
+                    item.lifespan--;
+                    if(item.lifespan <= 0) {
+                        scene.remove(item.object);
+                        animatedObjects.splice(index, 1);
+                    }
+                } else if (type === 'bird') {
+                    if (item.progress < 1) {
+                        item.progress += item.speed;
+                        item.object.position.lerpVectors(item.start, item.end, item.progress);
+                        item.object.lookAt(item.end);
+                    }
+                    item.lifespan--;
+                    if (item.lifespan <= 0) {
+                        scene.remove(item.object);
+                        animatedObjects.splice(index, 1);
+                    }
+                }
+            });
+            
+            idleModeLogic(performance.now());
+
+
+            renderer.render(scene, camera);
+        }
+
+        init();
+
+    </script>
+</body>
+</html>
+
